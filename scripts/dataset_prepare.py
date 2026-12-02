@@ -23,9 +23,9 @@ TEST_PHOTO_DIR = str_path('data', 'example')
 TEST_PHOTO_SOURCES = str_path('data', 'example_來源.csv')
 # 相機用拍攝時間命名照片，例如 20260630164127828.jpg
 SHOT_STAMP = re.compile(r'(?<!\d)\d{17}(?!\d)')
-# 測試照片的檔名格式，例如「直銑_7000-0.5_2.3746.jpg」，用來找出同一刀的照片
-TEST_PHOTO_NAME = re.compile(r'(立銑|直銑)_(\d{4,5}-\d+(?:\.\d+)?)_')
-TEST_PHOTO_TYPES = {'立銑': 'End_Milling', '直銑': 'Peripheral_Milling'}
+# 測試照片的檔名格式，例如「逆銑_7000-0.5_2.3746.jpg」，用來找出同一刀的照片
+TEST_PHOTO_NAME = re.compile(r'(順銑|逆銑)_(\d{4,5}-\d+(?:\.\d+)?)_')
+TEST_PHOTO_TYPES = {'順銑': 'Down_Milling', '逆銑': 'Up_Milling'}
 
 
 def md5_of(path):
@@ -77,7 +77,7 @@ def exclude_test_photos(df):
     for name in test_names:
         m = TEST_PHOTO_NAME.match(name)
         if not m:
-            print(f"⚠ 無法從檔名判斷測試照片 {name} 屬於哪一刀，沒辦法檢查同一刀裡拍到同一位置的照片，請改用「直銑_7000-3_1.565.jpg」的格式命名。")
+            print(f"⚠ 無法從檔名判斷測試照片 {name} 屬於哪一刀，沒辦法檢查同一刀裡拍到同一位置的照片，請改用「逆銑_7000-3_1.565.jpg」的格式命名。")
             continue
         same_cut = df[~same_photo & (df['machining_type'] == TEST_PHOTO_TYPES[m.group(1)]) & (df['condition_id'] == m.group(2))]
         test_thumb = thumbnail(os.path.join(TEST_PHOTO_DIR, name))
@@ -123,7 +123,7 @@ def assign_split(df):
     df['split'] = 'train'
     for stratum, stratum_groups in sorted(strata.items()):
         stratum_groups.sort(key=lambda g: g[0])
-        random.Random(f"{SPLIT_SEED}-{stratum[0]}-{stratum[1]}").shuffle(stratum_groups)
+        random.Random(f"{SPLIT_SEED}-{SEED_NAME.get(stratum[0], stratum[0])}-{stratum[1]}").shuffle(stratum_groups)
         # 只有一張照片時留給訓練
         n_val = max(1, round(len(stratum_groups) * VAL_RATIO)) if len(stratum_groups) >= 2 else 0
         for _, members in stratum_groups[:n_val]:
@@ -148,10 +148,10 @@ def generate_manifest():
     print("🚀 開始動態掃描 Dataset_Cleaned 資料夾並生成最新 CSV...")
 
     # ==========================================
-    # 💡 最新的雙層 Ra 數值字典 (立銑與直銑徹底分離)
+    # 💡 最新的雙層 Ra 數值字典 (順銑與逆銑徹底分離)
     # ==========================================
     ra_dict = {
-        "End_Milling": {
+        "Down_Milling": {
             "5000-1": 1.4786,
             "5000-2": 1.515,
             "5000-3": 1.5086,
@@ -189,12 +189,12 @@ def generate_manifest():
             "9000-11": 0.3328,
             "9000-12": 0.43,
         },
-        "Peripheral_Milling": {
+        "Up_Milling": {
             "5000-0": 2.0276,
             "5000-1": 1.6932,
             "5000-2": 1.7772,
             "5000-3": 2.0786,
-            # 9/16–9/17 拍攝的新直銑 5000 第 1~8 刀（ra資料 自動儲存版 new5000 第二張表），編號加 10 與舊的 5000-0~3 區分；
+            # 9/16–9/17 拍攝的新逆銑 5000 第 1~8 刀（ra資料 自動儲存版 new5000 第二張表），編號加 10 與舊的 5000-0~3 區分；
             # 第 6、7 刀依拍攝順序對應：原始資料夾 5000-7（14:03 先拍）是第 6 刀，5000-6（14:20 後拍）是第 7 刀
             "5000-11": 1.1306,
             "5000-12": 1.818,
@@ -248,7 +248,7 @@ def generate_manifest():
                 # 期待結構: Machining_Type / Speed / Condition / img.jpg
                 # 注意：Other 資料夾可能沒有這麼深，所以要另外寫判斷
                 if len(path_parts) >= 1:
-                    machining_type = path_parts[0]  # End_Milling, Peripheral_Milling 或 Other
+                    machining_type = path_parts[0]  # Down_Milling, Up_Milling 或 Other
 
                     # 💡 解法：如果資料夾是 Other，就無條件收編，不需要查字典！
                     if machining_type == "Other":
@@ -260,7 +260,7 @@ def generate_manifest():
                             "ra_target": 0.0
                         })
 
-                    # 正常的立銑與直銑，才去檢查深層資料夾並查字典
+                    # 正常的順銑與逆銑，才去檢查深層資料夾並查字典
                     elif len(path_parts) >= 4:
                         speed_str = path_parts[1]
                         condition_id = path_parts[2]
@@ -286,6 +286,10 @@ def generate_manifest():
 
     print(f"✅ CSV 自動生成完畢！共包含 {len(dataset_df)} 張圖片。")
     print(f"✅ 檔案已成功更新至: {CSV_PATH}")
+
+# 2026/12 起銑法改名（End_Milling→Down_Milling 順銑、Peripheral_Milling→Up_Milling 逆銑），
+# 切分的亂數種子沿用改名前的名稱，訓練集與驗證集才會與現有模型訓練時完全相同
+SEED_NAME = {"Down_Milling": "End_Milling", "Up_Milling": "Peripheral_Milling"}
 
 if __name__ == '__main__':
     generate_manifest()

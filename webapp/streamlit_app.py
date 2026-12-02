@@ -32,15 +32,15 @@ HEADERS = {'X-API-Key': API_SECRET_KEY}
 
 # 各模型在介面上顯示的名稱
 ROLE_LABELS = {
-    "End_Milling": "立銑回歸模型",
-    "Peripheral_Milling": "直銑回歸模型",
+    "Down_Milling": "順銑回歸模型",
+    "Up_Milling": "逆銑回歸模型",
     "Classifier": "銑法分類器",
     "Traditional": "傳統視覺 (Random Forest)",
 }
 
 # 單筆檢測的選項：key 是程式裡用的值，value 是畫面上的文字
 ENGINES = {"deep": ":material/neurology: 深度學習 (ResNet)", "traditional": ":material/forest: 傳統視覺 (RF)"}
-MILLING_OPTIONS = {"Auto": "自動辨識", "End_Milling": "立銑", "Peripheral_Milling": "直銑 (躺銑)"}
+MILLING_OPTIONS = {"Auto": "自動辨識", "Down_Milling": "順銑", "Up_Milling": "逆銑"}
 
 # 取樣方塊的狀態（文字由後端回傳）與對應的顏色
 PATCH_STATUS_COLORS = {
@@ -48,12 +48,19 @@ PATCH_STATUS_COLORS = {
     '剔除 (異常低值)': '#F59E0B',
     '剔除 (異常高值/可能含灰塵)': '#EF4444',
 }
-ENGINE_COLORS = {'深度學習 (ResNet)': '#6366F1', '傳統視覺 (RF)': '#F59E0B'}
+# 兩個引擎的顏色深淺差很多，黑白列印時也分得出來
+ENGINE_COLORS = {'深度學習 (ResNet)': '#312E81', '傳統視覺 (RF)': '#F59E0B'}
+# 取樣方塊的框線樣式與圖表符號（黑白列印時靠實線/虛線與形狀區分）
+PATCH_STATUS_STYLE = {
+    '保留 (有效計算區間)': ('solid', 'circle', '●'),
+    '剔除 (異常低值)': ('dashed', 'triangle-down', '▼'),
+    '剔除 (異常高值/可能含灰塵)': ('dashed', 'triangle-up', '▲'),
+}
 
 # 管理頁的單一模型訓練按鈕
 TRAIN_BUTTONS = [
-    ("End_Milling", "訓練立銑回歸模型", ":material/show_chart:"),
-    ("Peripheral_Milling", "訓練直銑回歸模型", ":material/show_chart:"),
+    ("Down_Milling", "訓練順銑回歸模型", ":material/show_chart:"),
+    ("Up_Milling", "訓練逆銑回歸模型", ":material/show_chart:"),
     ("Classifier", "訓練銑法分類器", ":material/category:"),
     ("Traditional", "訓練傳統視覺 RF", ":material/forest:"),
 ]
@@ -161,12 +168,12 @@ def render_sidebar(pages):
 def parse_filename_gt(filename: str):
     gt_type_code = None
     gt_type_text = "未知"
-    if "立銑" in filename or "End_Milling" in filename or "End" in filename:
-        gt_type_code = "End_Milling"
-        gt_type_text = "立銑"
-    elif "直銑" in filename or "Peripheral_Milling" in filename or "Peripheral" in filename:
-        gt_type_code = "Peripheral_Milling"
-        gt_type_text = "直銑 (躺銑)"
+    if "順銑" in filename or "Down_Milling" in filename:
+        gt_type_code = "Down_Milling"
+        gt_type_text = "順銑"
+    elif "逆銑" in filename or "Up_Milling" in filename:
+        gt_type_code = "Up_Milling"
+        gt_type_text = "逆銑"
 
     gt_ra = None
     matches = re.findall(r'(\d+\.\d+)', filename)
@@ -175,7 +182,7 @@ def parse_filename_gt(filename: str):
     return gt_type_code, gt_type_text, gt_ra
 
 def parse_filename_cut(filename: str):
-    """從檔名讀取條件編號（哪一刀），顯示在批量驗證的明細表，例如「直銑_7000-0.5_2.3746.jpg」→ '7000-0.5'"""
+    """從檔名讀取條件編號（哪一刀），顯示在批量驗證的明細表，例如「逆銑_7000-0.5_2.3746.jpg」→ '7000-0.5'"""
     match = re.search(r'(?<![\d.])(\d{4,5})-(\d+(?:\.\d+)?)(?![\d.\-])', filename)
     if not match or not 1000 <= int(match.group(1)) <= 10000:
         return None
@@ -212,25 +219,49 @@ def patch_color(status):
     colors = list(PATCH_STATUS_COLORS.values())
     return colors[0] if "保留" in status else colors[2] if "異常高值" in status else colors[1]
 
+def patch_dashed(status):
+    """剔除的方塊用虛線框，採用的用實線框"""
+    return "保留" not in status
+
+def draw_rect(draw, box, color, width, dash=0):
+    """畫矩形框；dash > 0 時畫成虛線（每段長 dash 像素）"""
+    left, top, right, bottom = box
+    if not dash:
+        draw.rectangle(box, outline=color, width=width)
+        return
+    for x0, y0, x1, y1 in ((left, top, right, top), (right, top, right, bottom),
+                           (right, bottom, left, bottom), (left, bottom, left, top)):
+        length = max(abs(x1 - x0), abs(y1 - y0))
+        for start in range(0, int(length), 2 * dash):
+            s, e = start / length, min(1.0, (start + dash) / length)
+            draw.line([(x0 + (x1 - x0) * s, y0 + (y1 - y0) * s), (x0 + (x1 - x0) * e, y0 + (y1 - y0) * e)],
+                      fill=color, width=width)
+
 def draw_patch_boxes(img, patches_info):
     boxed = img.copy()
     draw = ImageDraw.Draw(boxed)
     line = max(4, round(max(img.size) / 500))  # 照片縮小顯示後框線仍看得清楚
-    for p in patches_info:
+    # 先畫剔除的再畫採用的；每個框底下墊一層白邊，深色或淺色紋理上都看得到（黑白列印也一樣）
+    for p in sorted(patches_info, key=lambda p: not patch_dashed(p['status'])):
         c = p['coords']
-        draw.rectangle([c['left'], c['top'], c['right'], c['bottom']], outline=patch_color(p['status']), width=line)
+        box = [c['left'], c['top'], c['right'], c['bottom']]
+        dash = 4 * line if patch_dashed(p['status']) else 0
+        draw_rect(draw, box, 'white', line + 4, dash)
+        draw_rect(draw, box, patch_color(p['status']), line, dash)
     return boxed
 
 def patch_chart(patches_info, final_ra):
     """每個取樣方塊的 Ra（依數值排序），虛線是去掉極端值後的平均，也就是最終的 Ra"""
     df = pd.DataFrame([{"排序": i + 1, "區塊編號": f"Patch {p['id']}", "預測粗糙度 (Ra)": p['ra'], "狀態": p['status']}
                        for i, p in enumerate(patches_info)])
-    points = alt.Chart(df).mark_circle(size=110, opacity=0.95).encode(
+    points = alt.Chart(df).mark_point(size=110, opacity=0.95, filled=True).encode(
         x=alt.X('排序:Q', title='隨機取樣區塊 (依數值排序)', scale=alt.Scale(domain=[0, len(df) + 1], nice=False),
                 axis=alt.Axis(tickMinStep=1, grid=False)),
         y=alt.Y('預測粗糙度 (Ra):Q', scale=alt.Scale(zero=False), title='Ra 值 (μm)'),
         color=alt.Color('狀態:N', scale=alt.Scale(domain=list(PATCH_STATUS_COLORS), range=list(PATCH_STATUS_COLORS.values())),
                         legend=None),
+        shape=alt.Shape('狀態:N', scale=alt.Scale(domain=list(PATCH_STATUS_STYLE),
+                                                 range=[v[1] for v in PATCH_STATUS_STYLE.values()]), legend=None),
         tooltip=['區塊編號', alt.Tooltip('預測粗糙度 (Ra):Q', format='.4f'), '狀態']
     )
     final = alt.Chart(pd.DataFrame({'最終 Ra': [final_ra]}))
@@ -241,7 +272,7 @@ def patch_chart(patches_info, final_ra):
     return (rule + label + points).properties(height=380, background='transparent').interactive()
 
 def sample_labels(df):
-    """圖表 x 軸用的短標籤，例如「立銑 9000-11」；有重複時在後面加編號"""
+    """圖表 x 軸用的短標籤，例如「順銑 9000-11」；有重複時在後面加編號"""
     labels = [f"{gt_type[:2]} {cut}" if cut else name for gt_type, cut, name in zip(df['真實銑法'], df['條件編號'], df['圖片檔名'])]
     total, seen = Counter(labels), Counter()
     result = []
@@ -274,7 +305,10 @@ def loss_chart(progress_df):
     return alt.Chart(data).mark_line(strokeWidth=2).encode(
         x=alt.X('epoch:Q', title='Epoch'),
         y=alt.Y('loss:Q', title='Loss'),
-        color=alt.Color('曲線:N', legend=alt.Legend(orient='top', title=None)),
+        color=alt.Color('曲線:N', scale=alt.Scale(domain=['train_loss', 'val_loss'], range=['#312E81', '#F59E0B']),
+                        legend=alt.Legend(orient='top', title=None)),
+        strokeDash=alt.StrokeDash('曲線:N', scale=alt.Scale(domain=['train_loss', 'val_loss'], range=[[1, 0], [6, 4]]),
+                                  legend=None),
         tooltip=['epoch', '曲線', alt.Tooltip('loss:Q', format='.4f')]
     ).properties(height=320, background='transparent')
 
@@ -297,7 +331,7 @@ def page_single():
             selected_type_api = st.segmented_control(
                 "銑削加工法", list(MILLING_OPTIONS), format_func=MILLING_OPTIONS.get, default="Auto", required=True,
                 disabled=not use_deep, width="stretch",
-                help="自動辨識：先用銑法分類器判斷立銑或直銑，再交給對應的 Ra 模型。傳統視覺引擎不需要指定銑法。")
+                help="自動辨識：先用銑法分類器判斷順銑或逆銑，再交給對應的 Ra 模型。傳統視覺引擎不需要指定銑法。")
             use_gc = st.toggle('顯示 Grad-CAM 特徵啟動熱力圖', value=True, disabled=not use_deep, help='僅支援深度學習引擎')
             uploaded = st.file_uploader('上傳表面影像 (支援 png, jpg, jpeg)', type=['png', 'jpg', 'jpeg'])
             predict_btn = st.button('執行粗糙度 (Ra) 分析', type="primary", icon=":material/play_arrow:", width="stretch",
@@ -422,7 +456,7 @@ def show_deep_result(j, img, use_gc, trigger_next_meme, trigger_override):
         st.warning("提示：已手動覆寫安全攔截設定，強制執行特徵數值分析。", icon=":material/warning:")
 
     detected_type = j.get('detected_milling')
-    display_type = "立銑 (End Milling)" if detected_type == "End_Milling" else "直銑 (躺銑) (Peripheral Milling)"
+    display_type = "順銑 (Down Milling)" if detected_type == "Down_Milling" else "逆銑 (Up Milling)"
     details = j.get('xai_details') or {}
     patches_info = details.get('patches_info', [])
     counts = Counter(patch_color(p['status']) for p in patches_info)
@@ -446,14 +480,17 @@ def show_deep_result(j, img, use_gc, trigger_next_meme, trigger_override):
 
     with tabs[0]:
         if patches_info:
-            chips = [(keep_color, "採用 (有效計算區間)", counts[keep_color]),
-                     (low_color, "剔除異常低值", counts[low_color]),
-                     (high_color, "剔除異常高值 / 可能含灰塵", counts[high_color])]
+            (keep_line, _, keep_mark), (low_line, _, low_mark), (high_line, _, high_mark) = PATCH_STATUS_STYLE.values()
+            chips = [(keep_color, keep_line, keep_mark, "採用 (有效計算區間)", counts[keep_color]),
+                     (low_color, low_line, low_mark, "剔除異常低值", counts[low_color]),
+                     (high_color, high_line, high_mark, "剔除異常高值 / 可能含灰塵", counts[high_color])]
             st.html('<div class="legend">' + ''.join(
-                f'<span class="chip"><i style="background:{color}"></i>{label}<b>{n}</b></span>' for color, label, n in chips) + '</div>')
+                f'<span class="chip"><i style="width:1.3rem;height:0;border-radius:0;border-top:3px {line} {color}"></i>'
+                f'<span style="color:{color}">{mark}</span>{label}<b>{n}</b></span>'
+                for color, line, mark, label, n in chips) + '</div>')
             col_img, col_chart = st.columns([7, 5], gap="medium")
             col_img.image(draw_patch_boxes(img, patches_info), width='stretch',
-                          caption=f"隨機取樣區域可視化 (每個方塊 {details.get('patch_size', '?')} px；綠框: 採用, 紅/黃框: 剔除極端值)")
+                          caption=f"隨機取樣區域可視化 (每個方塊 {details.get('patch_size', '?')} px；實線框: 採用, 虛線框: 剔除極端值)")
             col_chart.altair_chart(patch_chart(patches_info, j['ra']), width='stretch')
         else:
             st.info("後端沒有回傳取樣明細。")
@@ -463,7 +500,7 @@ def show_deep_result(j, img, use_gc, trigger_next_meme, trigger_override):
             if j.get('heatmap'):
                 col_gray, col_heat = st.columns(2, gap="medium")
                 col_gray.image(img.convert('L'), caption='灰階影像 (對照用)', width='stretch')
-                col_heat.image(j['heatmap'], caption='Grad-CAM 表面紋理熱力圖 (整塊越紅，模型估出的 Ra 越高；塊內紅點位置僅供參考)', width='stretch')
+                col_heat.image(j['heatmap'], caption='Grad-CAM 表面紋理熱力圖 (顏色越深代表對預測的影響越大；塊內深色點位置僅供參考)', width='stretch')
                 st.caption(f"熱力圖把照片切成多個平均分布的 {details.get('patch_size', '?')} px 方塊，各自計算後再拼回整張；"
                            "方塊交界的格線是計算方式造成的，不是工件上的紋路。熱力圖只用來輔助解釋，不影響 Ra 的計算。")
             elif j.get('heatmap_error'):
@@ -488,7 +525,7 @@ def page_batch():
         card_header("upload_file", "批量上傳測試影像", "可按 Ctrl+A 全選上傳")
         batch_files = st.file_uploader('批量上傳測試影像', type=['png', 'jpg', 'jpeg'], accept_multiple_files=True,
                                        label_visibility="collapsed")
-        st.caption("兩個引擎都只看刀痕影像預測 Ra；檔名建議使用「直銑_7000-3_1.565.jpg」的格式，"
+        st.caption("兩個引擎都只看刀痕影像預測 Ra；檔名建議使用「逆銑_7000-3_1.565.jpg」的格式，"
                    "檔名中的銑法、條件編號與真實 Ra 只用來計算誤差，不會用於預測。")
         run_batch = False
         if batch_files:
@@ -536,7 +573,7 @@ def page_batch():
                 pred_ra_dl = j_dl.get('ra')
                 abs_err_dl = abs(pred_ra_dl - gt_ra) if gt_ra else None
                 pred_type_code = j_dl.get('detected_milling')
-                pred_type_text = "立銑" if pred_type_code == "End_Milling" else "直銑 (躺銑)" if pred_type_code == "Peripheral_Milling" else "未知"
+                pred_type_text = "順銑" if pred_type_code == "Down_Milling" else "逆銑" if pred_type_code == "Up_Milling" else "未知"
                 type_correct = (gt_type_code == pred_type_code) if gt_type_code else None
                 ai_conf = j_dl.get('ai_confidence', 1.0) * 100
             else:
@@ -605,8 +642,8 @@ def page_batch():
         acc = (type_checked['銑法辨識'] == "✅ 正確").mean() * 100 if not type_checked.empty else 0.0
 
         def engine_scores(engine):
-            """一個引擎的綜合、立銑、直銑 MAE 與 MAPE"""
-            groups = [valid_df, valid_df[valid_df['真實銑法'] == '立銑'], valid_df[valid_df['真實銑法'] == '直銑 (躺銑)']]
+            """一個引擎的綜合、順銑、逆銑 MAE 與 MAPE"""
+            groups = [valid_df, valid_df[valid_df['真實銑法'] == '順銑'], valid_df[valid_df['真實銑法'] == '逆銑']]
             mae = [g[f'絕對誤差 ({engine})'].mean() for g in groups]
             mape = [g[f'偏差率 ({engine}) (%)'].mean() for g in groups]
             return mae, mape
@@ -638,14 +675,14 @@ def page_batch():
         def fmt(value, unit):
             return f"{value:.4f} μm" if unit == "μm" and pd.notna(value) else f"{value:.2f} %" if pd.notna(value) else "N/A"
 
-        engines = [("card_kpi_dl", "neurology", "深度學習引擎 (ResNet-50 雙專家)", "影像 → 銑法分類器 → 立銑／直銑 Ra 模型",
+        engines = [("card_kpi_dl", "neurology", "深度學習引擎 (ResNet-50 雙專家)", "影像 → 銑法分類器 → 順銑／逆銑 Ra 模型",
                     dl_mae_all, dl_mape_all),
                    ("card_kpi_ml", "forest", "傳統機器視覺引擎 (OpenCV + RF)", "影像 → 亮度・邊緣・模糊度特徵 → Random Forest",
                     ml_mae_all, ml_mape_all)]
         for col, (key, icon, title, subtitle, mae, mape) in zip(st.columns(2, gap="medium"), engines):
             with col, st.container(border=True, key=key):
                 card_header(icon, title, subtitle)
-                for scope, mae_value, mape_value in zip(("綜合", "立銑", "直銑"), mae, mape):
+                for scope, mae_value, mape_value in zip(("綜合", "順銑", "逆銑"), mae, mape):
                     c_mae, c_mape = st.columns(2)
                     c_mae.metric(f"{scope}平均誤差 (MAE)", fmt(mae_value, "μm"), border=True,
                                  help="平均絕對誤差：預測 Ra 與真實 Ra 平均相差多少 μm")
@@ -726,7 +763,7 @@ def page_admin():
                            icon=":material/warning:")
 
             requested = None
-            if st.button("依序訓練全部模型（立銑 → 直銑 → 銑法分類器 → 傳統視覺 RF）", type="primary",
+            if st.button("依序訓練全部模型（順銑 → 逆銑 → 銑法分類器 → 傳統視覺 RF）", type="primary",
                          icon=":material/playlist_play:", width="stretch", disabled=training_busy):
                 requested = "All"
             for col, (role, label, icon) in zip(st.columns(4), TRAIN_BUTTONS):
@@ -814,8 +851,8 @@ def page_admin():
             type_counts = df_data['machining_type'].value_counts()
             c1, c2, c3, c4 = st.columns(4)
             c1.metric("有效訓練影像", f"{len(df_data)} 張", icon=":material/photo_library:", border=True)
-            c2.metric("立銑 (End_Milling)", f"{type_counts.get('End_Milling', 0)} 張", border=True)
-            c3.metric("直銑 (Peripheral_Milling)", f"{type_counts.get('Peripheral_Milling', 0)} 張", border=True)
+            c2.metric("順銑 (Down_Milling)", f"{type_counts.get('Down_Milling', 0)} 張", border=True)
+            c3.metric("逆銑 (Up_Milling)", f"{type_counts.get('Up_Milling', 0)} 張", border=True)
             c4.metric("其他 (Other)", f"{type_counts.get('Other', 0)} 張", border=True)
             col1, col2 = st.columns(2, gap="medium")
             with col1, st.container(border=True, key="card_data_speed"):
@@ -832,11 +869,12 @@ def page_admin():
                 card_header("donut_large", "銑削加工法 (特徵類別) 比例")
                 summary_df = type_counts.reset_index()
                 summary_df.columns = ['加工類型', '影像總數']
+                summary_df['加工類型'] = summary_df['加工類型'].map({'Down_Milling': '順銑', 'Up_Milling': '逆銑', 'Other': '其他'})
                 pie_chart = alt.Chart(summary_df).mark_arc(innerRadius=70, cornerRadius=4, padAngle=0.01).encode(
                     theta=alt.Theta(field="影像總數", type="quantitative"),
                     color=alt.Color(field="加工類型", type="nominal",
-                                    scale=alt.Scale(domain=['End_Milling', 'Peripheral_Milling', 'Other'],
-                                                    range=['#6366F1', '#10B981', '#EF4444']),
+                                    scale=alt.Scale(domain=['順銑', '逆銑', '其他'],
+                                                    range=['#312E81', '#F59E0B', '#D1D5DB']),
                                     legend=alt.Legend(orient='bottom', title=None)),
                     tooltip=['加工類型', '影像總數']
                 ).properties(height=350, background='transparent')

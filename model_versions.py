@@ -12,8 +12,8 @@ from project_root import path
 
 # 每種模型的線上版本檔名
 MODEL_FILES = {
-    "End_Milling": "best_model_End_Milling.pth",
-    "Peripheral_Milling": "best_model_Peripheral_Milling.pth",
+    "Down_Milling": "best_model_Down_Milling.pth",
+    "Up_Milling": "best_model_Up_Milling.pth",
     "Classifier": "best_classifier.pth",
     "Traditional": "traditional_rf_model.joblib",
 }

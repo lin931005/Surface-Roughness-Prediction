@@ -36,7 +36,7 @@ BEST_MODEL_PATH = str(current_path('Classifier'))
 LOSS_CSV_PATH = os.path.join(RESULTS_DIR, 'loss_record_Classifier.csv')
 
 # ==========================================
-# 1. 視覺分類專屬資料讀取器 (0: 立銑, 1: 直銑)
+# 1. 視覺分類專屬資料讀取器 (0: 順銑, 1: 逆銑)
 # ==========================================
 class ClassifierDataset(Dataset):
     def __init__(self, df, is_train=True):
@@ -49,7 +49,7 @@ class ClassifierDataset(Dataset):
             transforms.ColorJitter(brightness=0.3, contrast=0.3),
         ])
         # 將字串轉換為數字標籤
-        self.label_map = {"End_Milling": 0, "Peripheral_Milling": 1, "Other": 2}
+        self.label_map = {"Down_Milling": 0, "Up_Milling": 1, "Other": 2}
 
     def __len__(self):
         return len(self.df) * 2 if self.is_train else len(self.df)
@@ -80,7 +80,7 @@ class ClassifierModel(nn.Module):
         super(ClassifierModel, self).__init__()
         self.resnet = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
         num_ftrs = self.resnet.fc.in_features
-        # 輸出 2 個神經元 (立銑與直銑的機率)
+        # 輸出 2 個神經元 (順銑與逆銑的機率)
         self.resnet.fc = nn.Linear(num_ftrs, 3)
 
     def forward(self, img):
@@ -135,7 +135,7 @@ def main():
     train_df = df[df['split'] == 'train'].reset_index(drop=True)
     val_df = df[df['split'] == 'val'].reset_index(drop=True)
 
-    print(f"📂 成功載入 {len(df)} 筆影像資料！(包含立銑、直銑與 Other 負面教材)")
+    print(f"📂 成功載入 {len(df)} 筆影像資料！(包含順銑、逆銑與 Other 負面教材)")
     print(f"🧪 訓練 {len(train_df)} 張 / 驗證 {len(val_df)} 張（每一刀各抽一部分照片驗證）")
 
     archived = archive_current('Classifier')

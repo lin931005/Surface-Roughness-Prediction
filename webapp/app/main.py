@@ -93,8 +93,8 @@ except Exception as e:
 # ==========================================
 # 🧠 2. 智慧動態記憶體管理 (動態加載/卸載)
 # ==========================================
-expert_models = {"End_Milling": None, "Peripheral_Milling": None}
-MILLING_LABELS = {"End_Milling": "立銑", "Peripheral_Milling": "直銑"}
+expert_models = {"Down_Milling": None, "Up_Milling": None}
+MILLING_LABELS = {"Down_Milling": "順銑", "Up_Milling": "逆銑"}
 classifier_model = None
 model_meta = {}  # 線上各模型的訓練紀錄（meta.json），用來提醒舊模型需要重新訓練
 
@@ -152,7 +152,7 @@ def load_models_on_demand():
         return
 
     print("⏳ 偵測到模型尚未載入，正在將大腦掛載至 GPU 記憶體...")
-    for role in ("End_Milling", "Peripheral_Milling", "Classifier"):
+    for role in ("Down_Milling", "Up_Milling", "Classifier"):
         model_meta[role] = read_meta(current_path(role))
 
     for role in expert_models:
@@ -173,8 +173,8 @@ def unload_models_to_free_vram():
         return
 
     print("💤 系統閒置或即將進行訓練，正在卸載模型並釋放 GPU 資源...")
-    expert_models["End_Milling"] = None
-    expert_models["Peripheral_Milling"] = None
+    expert_models["Down_Milling"] = None
+    expert_models["Up_Milling"] = None
     classifier_model = None
     models_are_loaded = False
 
@@ -234,8 +234,9 @@ def compute_gradcam(model, img_bw):
 
     # 疊在灰階原圖上
     base = cv2.resize(np.array(img_bw), (W, H), interpolation=cv2.INTER_AREA)
-    colored = cv2.cvtColor(cv2.applyColorMap(np.uint8(255 * cam), cv2.COLORMAP_JET), cv2.COLOR_BGR2RGB)
-    overlay = (0.5 * base + 0.5 * colored).astype(np.uint8)
+    # 由淺到深的色階（magma 反轉）：顏色愈深代表影響愈大，黑白列印時明暗順序不變（jet 的紅與藍印成灰階會一樣深）
+    colored = cv2.cvtColor(cv2.applyColorMap(np.uint8(255 * (1 - cam)), cv2.COLORMAP_MAGMA), cv2.COLOR_BGR2RGB)
+    overlay = (0.25 * base + 0.75 * colored).astype(np.uint8)
 
     buf = io.BytesIO()
     Image.fromarray(overlay).save(buf, format='JPEG', quality=90)
@@ -286,19 +287,19 @@ async def predict(
                 # 🌟 攔截邏輯升級：
                 if pred_class == 2:
                     # 如果 AI 判定這是一張「Other (垃圾桶)」的照片
-                    final_milling_type = "End_Milling" # 給個預設值防呆
+                    final_milling_type = "Down_Milling" # 給個預設值防呆
                     ai_confidence = 0.0                # 直接把自信度無情歸零！
                     ai_is_confused = True              # 觸發異常警告
                 else:
-                    # 如果是正常的立銑 (0) 或 直銑 (1)
-                    final_milling_type = "Peripheral_Milling" if pred_class == 1 else "End_Milling"
+                    # 如果是正常的順銑 (0) 或 逆銑 (1)
+                    final_milling_type = "Up_Milling" if pred_class == 1 else "Down_Milling"
                     ai_confidence = max_prob
 
                     # 依然保留 85% 的防線，防止 AI 遇到模糊金屬時亂猜
                     if max_prob < 0.85:
                         ai_is_confused = True
         else:
-            final_milling_type = "End_Milling"
+            final_milling_type = "Down_Milling"
 
     target_model = expert_models.get(final_milling_type)
     if target_model is None:
@@ -420,7 +421,7 @@ async def predict_traditional(file: UploadFile = File(...)):
 # ==========================================
 # 🛠️ 4. 訓練 API 升級 (附帶強制卸載防護)
 # ==========================================
-TRAINING_ORDER = ["End_Milling", "Peripheral_Milling", "Classifier", "Traditional"]
+TRAINING_ORDER = ["Down_Milling", "Up_Milling", "Classifier", "Traditional"]
 # 💡 同一時間只跑一組訓練：訓練時 CPU 已經滿載，同時跑多個不會比較快，還會互搶資源
 training_lock = threading.Lock()
 training_status = {"running": False, "jobs": [], "current": None, "finished": [], "failed": []}

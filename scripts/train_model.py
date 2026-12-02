@@ -133,7 +133,7 @@ def evaluate(model, dataloader, criterion, device):
 def main():
     parser = argparse.ArgumentParser()
     # 💡 核心新增：必須指定訓練哪一種加工法！
-    parser.add_argument('--milling_type', type=str, required=True, choices=['End_Milling', 'Peripheral_Milling'], help='指定要訓練的銑削類型')
+    parser.add_argument('--milling_type', type=str, required=True, choices=['Down_Milling', 'Up_Milling'], help='指定要訓練的銑削類型')
     parser.add_argument('--output', type=str, default=None, help='output model path')
     parser.add_argument('--log', type=str, default=None, help='progress log path')
     args = parser.parse_args()

@@ -111,8 +111,9 @@
 /* ---------- Ra 結果 ---------- */
 .ra-hero {
   position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  /* 卡片太窄時（例如瀏覽器放大到 150% 以上）右側資訊改排到 Ra 值下方，不會擠出卡片 */
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 1.5rem 2rem;
   padding: 1.75rem 2rem;
@@ -156,7 +157,13 @@
   font-size: 0.85rem;
   opacity: 0.82;
 }
+.ra-main {
+  flex: 1.25 1 17rem;
+  min-width: 0;
+}
 .ra-facts {
+  flex: 1 1 18rem;
+  min-width: 0;
   display: grid;
   gap: 0.6rem;
 }
@@ -176,13 +183,14 @@
   opacity: 0.82;
 }
 .ra-facts .fact b {
+  min-width: 0;
   font-size: 0.95rem;
   font-weight: 600;
   text-align: right;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 760px) {
   .ra-hero {
-    grid-template-columns: 1fr;
     padding: 1.4rem;
   }
   .stApp .page-head h1 {

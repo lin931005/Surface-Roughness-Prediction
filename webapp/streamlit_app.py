@@ -95,7 +95,7 @@ def card_header(icon, title, subtitle=None):
 def ra_hero(ra, note, facts, variant=""):
     """Ra 估算值的大字卡片，右側列出模型與取樣等資訊"""
     rows = ''.join(f'<div class="fact"><span>{esc(k)}</span><b>{esc(v)}</b></div>' for k, v in facts)
-    st.html(f'<section class="ra-hero {variant}"><div>'
+    st.html(f'<section class="ra-hero {variant}"><div class="ra-main">'
             f'<div class="ra-label"><span class="ms">straighten</span>表面粗糙度估算值 (Ra)</div>'
             f'<div class="ra-value">{ra:.4f}<span class="ra-unit">μm</span></div>'
             f'<div class="ra-note">{esc(note)}</div></div><div class="ra-facts">{rows}</div></section>')
@@ -489,8 +489,9 @@ def show_deep_result(j, img, use_gc, trigger_next_meme, trigger_override):
                 f'<span style="color:{color}">{mark}</span>{label}<b>{n}</b></span>'
                 for color, line, mark, label, n in chips) + '</div>')
             col_img, col_chart = st.columns([7, 5], gap="medium")
-            col_img.image(draw_patch_boxes(img, patches_info), width='stretch',
-                          caption=f"隨機取樣區域可視化 (每個方塊 {details.get('patch_size', '?')} px；實線框: 採用, 虛線框: 剔除極端值)")
+            # 畫在灰階影像上：深度學習模型分析的就是灰階影像
+            col_img.image(draw_patch_boxes(img.convert('L').convert('RGB'), patches_info), width='stretch',
+                          caption=f"隨機取樣區域 (灰階影像，每塊 {details.get('patch_size', '?')} px；實線框: 採用, 虛線框: 剔除極端值)")
             col_chart.altair_chart(patch_chart(patches_info, j['ra']), width='stretch')
         else:
             st.info("後端沒有回傳取樣明細。")
